@@ -1,0 +1,82 @@
+blueprint:
+  name: Negative-Price Load Controller
+  description: >-
+    Turns selected switch loads on while a numeric electricity price is below
+    the configured threshold and optional conditions are satisfied. Loads turn
+    off when the price recovers, a gate condition fails, or the rate sensor is
+    unavailable.
+
+    A five-minute watchdog and Home Assistant start synchronisation prevent
+    stale load states when a price transition was missed. Use only loads this
+    automation is allowed to turn off; it intentionally owns both directions.
+  domain: automation
+  author: Jay Birkett
+  source_url: https://github.com/Two-Waters/ha-blueprint-negative-price-load-controller/blob/main/negative_price_load_controller.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    rate_sensor:
+      name: Current electricity price sensor
+      description: Numeric current import price, such as an Octopus Agile current-rate sensor.
+      selector:
+        entity:
+          domain: sensor
+    price_threshold:
+      name: Activation price threshold
+      description: Loads run only while the current price is strictly below this value.
+      default: 0
+      selector:
+        number:
+          min: -0.5
+          max: 0.5
+          step: 0.001
+    controlled_loads:
+      name: Controlled loads
+      description: Switch targets this automation is authorised to turn both on and off.
+      selector:
+        target:
+          entity:
+            domain: switch
+    enable_conditions:
+      name: Additional enable conditions
+      description: Optional conditions that gate the ON state. Failed conditions force the loads off.
+      default: []
+      selector:
+        condition: {}
+
+variables:
+  rate_entity: !input rate_sensor
+  activation_price: !input price_threshold
+
+mode: restart
+max_exceeded: silent
+
+triggers:
+  - trigger: state
+    entity_id: !input rate_sensor
+    id: rate_changed
+  - trigger: time_pattern
+    minutes: "/5"
+    id: watchdog
+  - trigger: homeassistant
+    event: start
+    id: startup_sync
+
+conditions: []
+
+actions:
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: >-
+              {{ is_number(states(rate_entity))
+                 and (states(rate_entity) | float(999)) < (activation_price | float(0)) }}
+          - condition: and
+            conditions: !input enable_conditions
+        sequence:
+          - action: switch.turn_on
+            target: !input controlled_loads
+    default:
+      - action: switch.turn_off
+        target: !input controlled_loads
+
